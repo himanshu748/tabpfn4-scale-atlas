@@ -1,0 +1,70 @@
+{
+  "slides": [
+    {
+      "title": "Does bigger context still help TabPFN-4?",
+      "bullets": [
+        "NYC Yellow Taxi tipping behavior.",
+        "399,656 training rows in the complete first-week cohort.",
+        "20,000 temporally separated test trips.",
+        "Compared with samples, a constant baseline, and LightGBM."
+      ],
+      "narration": "This test asks a simple scaling question. If TabPFN four can use hundreds of thousands of rows in context, does that actually beat a smaller sample and a strong gradient boosting baseline? I used a complete first-week cohort of New York yellow taxi trips and a temporally separated test day.",
+      "footer": "Door 1 — Go Big with TabPFN-4"
+    },
+    {
+      "title": "A recognizable real-world task",
+      "bullets": [
+        "Predict whether a rider tips at least 20 percent.",
+        "Card-paid trips only, because cash tips are not recorded.",
+        "Trip distance, zones, time, passengers, fare components, tolls, and taxes.",
+        "total_amount is excluded because it contains the tip."
+      ],
+      "narration": "The task is high-tip prediction. I kept only card-paid trips because cash tips are missing in the source data. The total amount column is deliberately excluded because it already contains the tip, so using it would leak the answer.",
+      "footer": "NYC TLC Yellow Taxi, January 2024"
+    },
+    {
+      "title": "TabPFN-4 wins at every scale",
+      "bullets": [
+        "25k rows: TabPFN 0.7801 ROC AUC vs LightGBM 0.7528",
+        "100k rows: TabPFN 0.7841 vs LightGBM 0.7697",
+        "full 399,656 rows: TabPFN 0.7876 vs LightGBM 0.7794",
+        "constant baseline: 0.5000"
+      ],
+      "narration": "TabPFN four wins at every scale. The margin is largest with twenty-five thousand rows, where it reaches zero point seven eight zero one ROC AUC versus zero point seven five two eight for LightGBM. With the full cohort, TabPFN still leads at zero point seven eight seven six versus zero point seven seven nine four.",
+      "footer": "Same split, seed, features, and test rows"
+    },
+    {
+      "title": "More context helps, with diminishing returns",
+      "image": "docs/assets/scale_week_curves.png",
+      "bullets": [
+        "ROC AUC rises from 0.7801 to 0.7876 as context grows.",
+        "LightGBM improves faster and nearly catches up.",
+        "Full-context TabPFN finishes in 49 seconds on a CPU-only client."
+      ],
+      "narration": "The scaling curve shows diminishing returns. TabPFN improves as context grows, but LightGBM improves faster and nearly catches up. The full TabPFN run still finishes in forty-nine seconds on this CPU-only client because the model work is hosted by the service.",
+      "footer": "Log-scale training rows; fit plus prediction time"
+    },
+    {
+      "title": "The honest tradeoff",
+      "bullets": [
+        "LightGBM full-cohort runtime: 2.65 seconds.",
+        "TabPFN-4 full-cohort runtime: 49.31 seconds.",
+        "Estimated service cost: about 356k tokens for the full prediction run.",
+        "TabPFN-4 is the quality choice here, not the cheap baseline replacement."
+      ],
+      "narration": "This is not a free win. LightGBM trains and predicts locally in two point six five seconds, while the full TabPFN run takes forty-nine point three one seconds and costs an estimated three hundred fifty-six thousand service tokens. In this dataset that cost buys a consistent but modest quality gain.",
+      "footer": "8 vCPU, 33.6 GB RAM, no GPU"
+    },
+    {
+      "title": "Takeaway",
+      "bullets": [
+        "Full-context TabPFN-4 is practical at a few hundred thousand rows.",
+        "Sampling is not enough: larger context still improves held-out quality.",
+        "But the margin narrows as strong local baselines absorb more data.",
+        "Code, plots, exact tables, and rerun commands are in the repository."
+      ],
+      "narration": "The takeaway is that full-context TabPFN four is practical at this scale, and sampling is not quite enough. Larger context still helps. But the margin narrows as LightGBM absorbs more data, so the choice should be made as a cost-versus-quality decision. The exact tables, plots, and one-command rerun path are in the repository.",
+      "footer": "github.com/himanshu748/tabpfn4-scale-atlas"
+    }
+  ]
+}
