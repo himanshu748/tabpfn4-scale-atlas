@@ -1,0 +1,5 @@
+{"at": "2026-12-16T09:09:31+00:00", "request": "2026-12-16-month-estimate", "usage": {"daily_tokens_used": 3372805.0, "daily_token_limit": 5000000.0, "monthly_tokens_used": 8162811.0, "monthly_token_limit": 25000000.0, "current_usage": 8162811.0, "usage_limit": 25000000.0, "monthly_usage": 8162811.0, "monthly_limit": 25000000.0, "daily_usage": 3372805.0, "daily_limit": 5000000.0, "thinking_fit_count": 0.0, "thinking_fit_limit": 0.0}}
+{"at": "2026-12-16T09:09:31+00:00", "request": "2026-12-16-month-estimate", "train_rows": 25000, "test_rows": 20000, "estimated_cost": 12000.0}
+{"at": "2026-12-16T09:09:31+00:00", "request": "2026-12-16-month-estimate", "train_rows": 100000, "test_rows": 20000, "estimated_cost": 35900.0}
+{"at": "2026-12-16T09:09:31+00:00", "request": "2026-12-16-month-estimate", "train_rows": 500000, "test_rows": 20000, "estimated_cost": 541854.0}
+{"at": "2026-12-16T09:09:31+00:00", "request": "2026-12-16-month-estimate", "train_rows": 1736579, "test_rows": 20000, "estimated_cost": 2049087.0}
