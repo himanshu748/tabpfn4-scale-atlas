@@ -1,0 +1,70 @@
+# Spends TabPFN tokens. Runs only when .github/run-request.json changes on main,
+# or by hand. mode "estimate" asks the server for quotes (no quota used);
+# mode "run" runs the benchmark with a per-run token cap. Every run appends
+# usage readings before and after to results/usage_log.jsonl and commits the
+# new result rows back. Existing result files are only ever appended to.
+name: tabpfn-run
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/run-request.json"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tabpfn-budget
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      TABPFN_TOKEN: ${{ secrets.TABPFN_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - name: Read request
+        run: |
+          {
+            echo "REQ_ID=$(jq -r .id .github/run-request.json)"
+            echo "REQ_MODE=$(jq -r .mode .github/run-request.json)"
+            echo "REQ_ROWS=$(jq -r .rows .github/run-request.json)"
+            echo "REQ_CAP=$(jq -r .max_estimated_tokens .github/run-request.json)"
+          } >> "$GITHUB_ENV"
+      - name: Prepare full-month data
+        run: uv run python scripts/prepare_nyc_taxi.py
+      - name: Usage before
+        run: uv run python scripts/ci_budget.py usage --request "$REQ_ID" --phase before --out results/usage_log.jsonl
+      - name: Estimate only
+        if: env.REQ_MODE == 'estimate'
+        run: |
+          uv run python scripts/run_scale_benchmark.py --rows $REQ_ROWS \
+            --train-file data/prepared/train.parquet --test-file data/prepared/test.parquet \
+            --estimate-only \
+            | uv run python scripts/ci_budget.py capture --request "$REQ_ID" --out results/cost_estimates.jsonl
+      - name: Run benchmark
+        if: env.REQ_MODE == 'run'
+        run: |
+          uv run python scripts/run_scale_benchmark.py --rows $REQ_ROWS \
+            --train-file data/prepared/train.parquet --test-file data/prepared/test.parquet \
+            --dataset-name nyc-yellow-taxi-2024-01 \
+            --max-estimated-tokens "$REQ_CAP" \
+            --out results/scale_month.jsonl
+      - name: Usage after
+        if: always()
+        run: uv run python scripts/ci_budget.py usage --request "$REQ_ID" --phase after --out results/usage_log.jsonl
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/
+          git diff --cached --quiet && exit 0
+          git commit -m "Record TabPFN CI request $REQ_ID"
+          git pull --rebase origin main
+          git push origin HEAD:main
