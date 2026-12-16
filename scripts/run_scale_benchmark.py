@@ -32,6 +32,37 @@ def usage_now() -> float | None:
         return None
 
 
+def usage_snapshot() -> dict[str, float] | None:
+    """Numeric fields of the TabPFN usage endpoint, for logging next to each run."""
+    try:
+        response = ServiceClient.get_api_usage(os.environ["TABPFN_TOKEN"])
+    except Exception:  # noqa: BLE001
+        return None
+    return {k: float(v) for k, v in response.items() if isinstance(v, (int, float))}
+
+
+def estimate_tabpfn_cost(X_train: pd.DataFrame, X_test: pd.DataFrame) -> float | None:
+    """Server-side quote for one fit+predict. Sends only shapes, consumes no quota."""
+    try:
+        response = tabpfn_client.estimate_cost(
+            X_train, X_test, model_version="v4", operation="predict"
+        )
+        return float(response.estimated_cost)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def over_budget(estimated: float | None, cap: float | None) -> bool:
+    """True when a run should be skipped because its quote exceeds the per-run cap.
+
+    An unknown estimate is treated as over budget when a cap is set, so a failed
+    quote never turns into an unguarded multi-million-token run.
+    """
+    if cap is None:
+        return False
+    return estimated is None or estimated > cap
+
+
 def sample_train(train: pd.DataFrame, rows: int, seed: int) -> pd.DataFrame:
     if rows >= len(train):
         return train.copy()
@@ -64,7 +95,14 @@ def hardware() -> dict[str, Any]:
     }
 
 
-def run_tabpfn(X_train: pd.DataFrame, y_train: pd.Series, X_test: pd.DataFrame, y_test: pd.Series, seed: int) -> dict[str, Any]:
+def run_tabpfn(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    seed: int,
+    estimated_cost: float | None = None,
+) -> dict[str, Any]:
     before = usage_now()
     model = TabPFNClassifier(model_path="v4_default", random_state=seed)
     started = time.perf_counter()
@@ -80,6 +118,9 @@ def run_tabpfn(X_train: pd.DataFrame, y_train: pd.Series, X_test: pd.DataFrame, 
         "fit_seconds": fit_seconds,
         "predict_seconds": predict_seconds,
         "total_seconds": fit_seconds + predict_seconds,
+        "estimated_cost": estimated_cost,
+        "usage_before": before,
+        "usage_after": after,
         "actual_cost_delta": None if before is None or after is None else after - before,
     }
 
@@ -119,6 +160,17 @@ def main() -> None:
     parser.add_argument("--test-file", default=str(PREPARED / "test.parquet"))
     parser.add_argument("--dataset-name", default="nyc-yellow-taxi-2024-01")
     parser.add_argument("--out", default=str(RESULTS / "scale_benchmark.jsonl"))
+    parser.add_argument(
+        "--estimate-only",
+        action="store_true",
+        help="print server cost quotes and current usage for each context size, then exit",
+    )
+    parser.add_argument(
+        "--max-estimated-tokens",
+        type=float,
+        default=None,
+        help="skip any TabPFN run whose server quote exceeds this many tokens",
+    )
     args = parser.parse_args()
 
     train = pd.read_parquet(args.train_file)
@@ -127,10 +179,19 @@ def main() -> None:
     y_test = test["high_tip"]
     print(f"train rows available={len(train):,}; test rows={len(test):,}")
 
-    if "tabpfn4" in args.models:
+    if "tabpfn4" in args.models or args.estimate_only:
         if not os.environ.get("TABPFN_TOKEN"):
-            raise SystemExit("TABPFN_TOKEN is required for tabpfn4")
+            raise SystemExit("TABPFN_TOKEN is required for tabpfn4 and --estimate-only")
         tabpfn_client.set_access_token(os.environ["TABPFN_TOKEN"])
+
+    if args.estimate_only:
+        print(json.dumps({"usage": usage_snapshot()}))
+        for requested_rows in args.rows:
+            rows = min(requested_rows, len(train))
+            X_part = train.iloc[:rows].drop(columns=["high_tip"])  # only the shape is sent
+            quote = estimate_tabpfn_cost(X_part, X_test)
+            print(json.dumps({"train_rows": rows, "test_rows": len(test), "estimated_cost": quote}))
+        return
 
     out = Path(args.out)
     done = set()
@@ -168,7 +229,12 @@ def main() -> None:
                     elif model_name == "lightgbm":
                         result = run_lightgbm(X_train, y_train, X_test, y_test, args.seed)
                     elif model_name == "tabpfn4":
-                        result = run_tabpfn(X_train, y_train, X_test, y_test, args.seed)
+                        quote = estimate_tabpfn_cost(X_train, X_test)
+                        print(f"usage={usage_snapshot()} quote={quote}", flush=True)
+                        if over_budget(quote, args.max_estimated_tokens):
+                            print(f"skip tabpfn4 rows={rows:,}: quote {quote} over cap", flush=True)
+                            continue
+                        result = run_tabpfn(X_train, y_train, X_test, y_test, args.seed, quote)
                     else:
                         raise ValueError(f"unknown model {model_name}")
                     row = {
