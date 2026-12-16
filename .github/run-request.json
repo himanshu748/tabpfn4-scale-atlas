@@ -1,6 +1,7 @@
 {
-  "id": "2026-12-16-month-25k-100k-500k",
+  "id": "2026-12-17-month-full-train",
   "mode": "run",
-  "rows": "25000 100000 500000",
-  "max_estimated_tokens": 600000
+  "rows": "2000000",
+  "max_estimated_tokens": 2100000,
+  "until_done": {"train_rows": 1736579}
 }

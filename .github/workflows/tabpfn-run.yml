@@ -1,12 +1,19 @@
-# Spends TabPFN tokens. Runs only when .github/run-request.json changes on main,
-# or by hand. mode "estimate" asks the server for quotes (no quota used);
-# mode "run" runs the benchmark with a per-run token cap. Every run appends
-# usage readings before and after to results/usage_log.jsonl and commits the
-# new result rows back. Existing result files are only ever appended to.
+# Spends TabPFN tokens. Starts when .github/run-request.json changes on main,
+# by hand, or on the hourly schedule while a request with "until_done" is still
+# pending. A budget guard runs first: if the request's cap does not fit the
+# remaining daily and monthly tokens, the job stops quietly and the next hourly
+# check tries again (so a run waits for the daily reset instead of failing).
+# mode "estimate" asks the server for quotes (no quota used); mode "run" runs
+# the benchmark with a per-run token cap. A scheduled request stops after one
+# TabPFN attempt at that size, ok or failed, so a failure is never retried blindly.
+# Usage before and after is appended to results/usage_log.jsonl and new result rows are committed back. Existing
+# result files are only ever appended to.
 name: tabpfn-run
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "5 * * * *"
   push:
     branches: [main]
     paths: [".github/run-request.json"]
@@ -26,8 +33,6 @@ jobs:
       TABPFN_TOKEN: ${{ secrets.TABPFN_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync
       - name: Read request
         run: |
           {
@@ -35,38 +40,64 @@ jobs:
             echo "REQ_MODE=$(jq -r .mode .github/run-request.json)"
             echo "REQ_ROWS=$(jq -r .rows .github/run-request.json)"
             echo "REQ_CAP=$(jq -r .max_estimated_tokens .github/run-request.json)"
+            echo "REQ_UNTIL=$(jq -r '.until_done.train_rows // empty' .github/run-request.json)"
           } >> "$GITHUB_ENV"
+      - name: Decide whether there is work
+        run: |
+          pending=true
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -z "$REQ_UNTIL" ]; then pending=false; fi
+          if [ -n "$REQ_UNTIL" ] && [ -f results/scale_month.jsonl ] && \
+             jq -e --argjson n "$REQ_UNTIL" 'select(.model=="tabpfn4" and .train_rows==$n)' \
+               results/scale_month.jsonl > /dev/null; then pending=false; fi
+          echo "PENDING=$pending" >> "$GITHUB_ENV"
+          echo "pending=$pending"
+      - uses: astral-sh/setup-uv@v5
+        if: env.PENDING == 'true'
+      - run: uv sync
+        if: env.PENDING == 'true'
+      - name: Budget guard
+        if: env.PENDING == 'true'
+        run: |
+          if [ "$REQ_MODE" = "run" ]; then
+            uv run python scripts/ci_budget.py guard --cap "$REQ_CAP" --soft
+          else
+            echo "BUDGET_OK=true" >> "$GITHUB_ENV"
+          fi
       - name: Prepare full-month data
+        if: env.PENDING == 'true' && env.BUDGET_OK == 'true'
         run: uv run python scripts/prepare_nyc_taxi.py
       - name: Usage before
+        if: env.PENDING == 'true' && env.BUDGET_OK == 'true'
         run: uv run python scripts/ci_budget.py usage --request "$REQ_ID" --phase before --out results/usage_log.jsonl
       - name: Estimate only
-        if: env.REQ_MODE == 'estimate'
+        if: env.PENDING == 'true' && env.BUDGET_OK == 'true' && env.REQ_MODE == 'estimate'
         run: |
           uv run python scripts/run_scale_benchmark.py --rows $REQ_ROWS \
             --train-file data/prepared/train.parquet --test-file data/prepared/test.parquet \
             --estimate-only \
             | uv run python scripts/ci_budget.py capture --request "$REQ_ID" --out results/cost_estimates.jsonl
-      - name: Budget guard
-        if: env.REQ_MODE == 'run'
-        run: uv run python scripts/ci_budget.py guard --cap "$REQ_CAP"
       - name: Run benchmark
-        if: env.REQ_MODE == 'run'
+        if: env.PENDING == 'true' && env.BUDGET_OK == 'true' && env.REQ_MODE == 'run'
         run: |
           uv run python scripts/run_scale_benchmark.py --rows $REQ_ROWS \
             --train-file data/prepared/train.parquet --test-file data/prepared/test.parquet \
             --dataset-name nyc-yellow-taxi-2024-01 \
             --max-estimated-tokens "$REQ_CAP" \
             --out results/scale_month.jsonl
+      - name: Summarize month results
+        if: env.PENDING == 'true' && env.BUDGET_OK == 'true' && env.REQ_MODE == 'run'
+        run: |
+          uv run python scripts/summarize_results.py --input results/scale_month.jsonl \
+            --output results/scale_month_summary.csv --figure docs/assets/scale_month_curves.png
       - name: Usage after
-        if: always()
+        if: always() && env.PENDING == 'true' && env.BUDGET_OK == 'true'
         run: uv run python scripts/ci_budget.py usage --request "$REQ_ID" --phase after --out results/usage_log.jsonl
       - name: Commit results
-        if: always()
+        if: always() && env.PENDING == 'true' && env.BUDGET_OK == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add results/
+          git add results/ docs/assets/scale_month_curves.png
           git diff --cached --quiet && exit 0
           git commit -m "Record TabPFN CI request $REQ_ID"
           git pull --rebase origin main
