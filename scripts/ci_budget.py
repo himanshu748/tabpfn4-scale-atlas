@@ -29,6 +29,18 @@ def usage(args: argparse.Namespace) -> None:
     print(json.dumps(row))
 
 
+def guard(args: argparse.Namespace) -> None:
+    """Exit non-zero unless today's and this month's remaining tokens cover the cap."""
+    from tabpfn_client.service_wrapper import ServiceClient
+
+    u = ServiceClient.get_api_usage(os.environ["TABPFN_TOKEN"])
+    daily_left = u["daily_token_limit"] - u["daily_tokens_used"]
+    monthly_left = u["monthly_token_limit"] - u["monthly_tokens_used"]
+    print(json.dumps({"cap": args.cap, "daily_left": daily_left, "monthly_left": monthly_left}))
+    if args.cap > daily_left or args.cap > monthly_left:
+        raise SystemExit("cap exceeds remaining daily or monthly budget; not starting")
+
+
 def capture(args: argparse.Namespace) -> None:
     rows = []
     for line in sys.stdin:
@@ -52,8 +64,9 @@ def main() -> None:
         p.add_argument("--out", required=True)
         if name == "usage":
             p.add_argument("--phase", required=True)
+    sub.add_parser("guard").add_argument("--cap", type=float, required=True)
     args = parser.parse_args()
-    usage(args) if args.cmd == "usage" else capture(args)
+    {"usage": usage, "capture": capture, "guard": guard}[args.cmd](args)
 
 
 if __name__ == "__main__":

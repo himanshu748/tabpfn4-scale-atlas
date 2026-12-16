@@ -47,6 +47,9 @@ jobs:
             --train-file data/prepared/train.parquet --test-file data/prepared/test.parquet \
             --estimate-only \
             | uv run python scripts/ci_budget.py capture --request "$REQ_ID" --out results/cost_estimates.jsonl
+      - name: Budget guard
+        if: env.REQ_MODE == 'run'
+        run: uv run python scripts/ci_budget.py guard --cap "$REQ_CAP"
       - name: Run benchmark
         if: env.REQ_MODE == 'run'
         run: |
