@@ -41,6 +41,29 @@ Hardware: CPU-only x86_64 Linux runner, 8 vCPUs, 33.6 GB RAM, no GPU. TabPFN-4 u
 
 Estimated service cost for the full 399,656-row / 20,000-row prediction run was about **356k tokens** under the v4 pricing estimator. Raw usage deltas in `results/scale_week.jsonl` are retained, but they overlap with other experiments and should not be read as clean per-run accounting.
 
+## Full-month results so far
+
+A second, larger cohort uses all of January 2024: train on cleaned card-paid trips from January 1–24 (about 1.74M rows) and test on a 20,000-row sample from January 25–31. These rows were already measured and stored in `results/scale_benchmark.jsonl` / `results/scale_summary.csv`; they use a different test window from the first-week table above, so compare within a table, not across tables.
+
+| train rows in context | model | accuracy | balanced accuracy | ROC AUC | fit+predict time | raw usage delta |
+|---:|---|---:|---:|---:|---:|---:|
+| 25,000 | constant | 0.5644 | 0.5000 | 0.5000 | 0 s | 0 |
+| 25,000 | LightGBM | 0.7260 | 0.7239 | 0.7652 | 0.60 s | 0 |
+| 25,000 | **TabPFN-4** | **0.7537** | **0.7583** | **0.7904** | 8.46 s | 24,000 |
+| 100,000 | LightGBM | 0.7469 | 0.7487 | 0.7828 | 1.14 s | 0 |
+| 100,000 | **TabPFN-4** | **0.7565** | **0.7616** | **0.7972** | 13.16 s | 71,800 |
+| 500,000 | LightGBM | 0.7554 | 0.7589 | 0.7935 | 2.51 s | 0 |
+| 500,000 | **TabPFN-4** | **0.7580** | **0.7630** | **0.8027** | 54.04 s | 1,083,708 |
+| ~1.74M (full train) | TabPFN-4 / LightGBM | not run yet | | | | |
+
+![Full-month scale curves](docs/assets/scale_curves.png)
+
+On the month cohort the pattern repeats: TabPFN-4 leads LightGBM on ROC AUC at every measured size (+0.025 at 25k, +0.014 at 100k, +0.009 at 500k), and the gap narrows as LightGBM gets more data. The accuracy gap at 500k is only +0.0026, so most of TabPFN-4's edge there is in ranking (ROC AUC), not in thresholded accuracy.
+
+**Full-train context is still open.** The whole ~1.74M-row training month has not been run. A rough earlier estimate put it near 2.05M tokens; that number is an estimate, not a measurement, and should be re-quoted with `--estimate-only` right before the run.
+
+**Cost accounting caveat.** "Raw usage delta" is the difference between two `get_api_usage` readings around each run. Other jobs on the same account can land inside that window, so a delta is an upper bound on that run's cost, not clean per-run accounting. New runs also store the server's pre-run quote in `estimated_cost` so measured and estimated cost sit side by side.
+
 ## Reproduce
 
 ```bash
@@ -62,9 +85,36 @@ uv run python scripts/summarize_results.py \
   --figure docs/assets/scale_week_curves.png
 ```
 
+Full month, with a budget check first (the quote endpoint sends only table shapes and consumes no quota):
+
+```bash
+# 1. current usage plus a server quote for each context size
+uv run python scripts/run_scale_benchmark.py \
+  --rows 25000 100000 500000 2000000 \
+  --train-file data/prepared/train.parquet \
+  --test-file data/prepared/test.parquet \
+  --estimate-only
+
+# 2. the run itself; any TabPFN run quoted above the cap is skipped, not started
+uv run python scripts/run_scale_benchmark.py \
+  --rows 25000 100000 500000 2000000 \
+  --train-file data/prepared/train.parquet \
+  --test-file data/prepared/test.parquet \
+  --dataset-name nyc-yellow-taxi-2024-01 \
+  --max-estimated-tokens 2500000 \
+  --out results/scale_month.jsonl
+
+uv run python scripts/summarize_results.py \
+  --input results/scale_month.jsonl \
+  --output results/scale_month_summary.csv \
+  --figure docs/assets/scale_month_curves.png
+```
+
+`--rows 2000000` is clipped to the available training rows, so it means "the full train month". Completed runs are skipped on re-run, so an interrupted job can resume.
+
 ## Limitations
 
-- This is one week of taxi data, not the full January month. The cohort is complete for that week, and the temporal test day is disjoint.
+- The headline table is one week of taxi data. The full-month cohort is measured only up to 500,000 context rows; the full ~1.74M-row context has not been run yet.
 - One seed/split is reported. The direction is consistent across sample sizes, but exact margins will move.
 - Cash tips are missing in the source data, so the task is card-paid tipping behavior rather than all tipping behavior.
 - LightGBM is a strong tabular baseline but not a fully tuned AutoML system.
