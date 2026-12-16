@@ -40,8 +40,7 @@ def capture(args: argparse.Namespace) -> None:
             except json.JSONDecodeError:
                 continue
     with Path(args.out).open("a") as fh:
-        for row in rows:
-            fh.write(json.dumps({"at": now(), "request": args.request, **row}) + "\n")
+        fh.writelines(json.dumps({"at": now(), "request": args.request, **row}) + "\n" for row in rows)
 
 
 def main() -> None:
