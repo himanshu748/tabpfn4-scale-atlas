@@ -39,30 +39,36 @@ Hardware: CPU-only x86_64 Linux runner, 8 vCPUs, 33.6 GB RAM, no GPU. TabPFN-4 u
 3. **LightGBM catches up as data grows.** It remains much faster locally, so TabPFN-4 is not the right default when milliseconds or large batch cost dominate.
 4. **Full-context prediction is practical here.** The full run finished in under a minute on a CPU-only client because training/inference is hosted by the TabPFN service.
 
-Estimated service cost for the full 399,656-row / 20,000-row prediction run was about **356k tokens** under the v4 pricing estimator. Raw usage deltas in `results/scale_week.jsonl` are retained, but they overlap with other experiments and should not be read as clean per-run accounting.
+Estimated service cost for the full 399,656-row / 20,000-row prediction run was about **356k tokens** under the v4 pricing estimator. The raw usage delta stored in `results/scale_week.jsonl` is 712,954, almost exactly twice that, because the script at the time made two hosted prediction calls per run (see "A billing bug the quotes exposed" below). With the fix, the same run should cost about the quote.
 
 ## Full-month results so far
 
-A second, larger cohort uses all of January 2024: train on cleaned card-paid trips from January 1–24 (about 1.74M rows) and test on a 20,000-row sample from January 25–31. These rows were already measured and stored in `results/scale_benchmark.jsonl` / `results/scale_summary.csv`; they use a different test window from the first-week table above, so compare within a table, not across tables.
+A second, larger cohort uses all of January 2024: train on cleaned card-paid trips from January 1–24 (**1,736,579 rows**) and test on a 20,000-row sample from January 25–31. It uses a different test window from the first-week table above, so compare within a table, not across tables.
 
-| train rows in context | model | accuracy | balanced accuracy | ROC AUC | fit+predict time | raw usage delta |
-|---:|---|---:|---:|---:|---:|---:|
-| 25,000 | constant | 0.5644 | 0.5000 | 0.5000 | 0 s | 0 |
-| 25,000 | LightGBM | 0.7260 | 0.7239 | 0.7652 | 0.60 s | 0 |
-| 25,000 | **TabPFN-4** | **0.7537** | **0.7583** | **0.7904** | 8.46 s | 24,000 |
-| 100,000 | LightGBM | 0.7469 | 0.7487 | 0.7828 | 1.14 s | 0 |
-| 100,000 | **TabPFN-4** | **0.7565** | **0.7616** | **0.7972** | 13.16 s | 71,800 |
-| 500,000 | LightGBM | 0.7554 | 0.7589 | 0.7935 | 2.51 s | 0 |
-| 500,000 | **TabPFN-4** | **0.7580** | **0.7630** | **0.8027** | 54.04 s | 1,083,708 |
-| ~1.74M (full train) | TabPFN-4 / LightGBM | not run yet | | | | |
+These rows come from `results/scale_month.jsonl`, run on December 16, 2026 by the `tabpfn-run` GitHub Actions workflow (4 vCPU GitHub-hosted runner, no GPU). They reproduce the earlier month rows in `results/scale_benchmark.jsonl` to every printed digit, so the metrics are stable across two separate runs with the same split and seed.
 
-![Full-month scale curves](docs/assets/scale_curves.png)
+| train rows in context | model | accuracy | balanced accuracy | ROC AUC | fit+predict time | quote (tokens) | measured (tokens) |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 25,000 | constant | 0.5644 | 0.5000 | 0.5000 | 0 s | | 0 |
+| 25,000 | LightGBM | 0.7260 | 0.7239 | 0.7652 | 0.74 s | | 0 |
+| 25,000 | **TabPFN-4** | **0.7537** | **0.7583** | **0.7904** | 3.89 s | 12,000 | 12,000 † |
+| 100,000 | LightGBM | 0.7469 | 0.7487 | 0.7828 | 1.56 s | | 0 |
+| 100,000 | **TabPFN-4** | **0.7565** | **0.7616** | **0.7972** | 5.98 s | 35,900 | 35,900 |
+| 500,000 | LightGBM | 0.7554 | 0.7589 | 0.7935 | 5.35 s | | 0 |
+| 500,000 | **TabPFN-4** | **0.7580** | **0.7630** | **0.8027** | 27.03 s | 541,854 | 541,854 |
+| 1,736,579 (full train) | TabPFN-4 / LightGBM | not run yet | | | | 2,049,087 | |
 
-On the month cohort the pattern repeats: TabPFN-4 leads LightGBM on ROC AUC at every measured size (+0.025 at 25k, +0.014 at 100k, +0.009 at 500k), and the gap narrows as LightGBM gets more data. The accuracy gap at 500k is only +0.0026, so most of TabPFN-4's edge there is in ranking (ROC AUC), not in thresholded accuracy.
+† The raw usage delta stored for the 25k row is 259,200. A Thinking job in another repo started in the same minute and the service reserved its 247,200-token quote inside this window; 259,200 − 247,200 = 12,000, which matches the quote and the 1x pattern of the other two rows.
 
-**Full-train context is still open.** The whole ~1.74M-row training month has not been run. A rough earlier estimate put it near 2.05M tokens; that number is an estimate, not a measurement, and should be re-quoted with `--estimate-only` right before the run.
+![Full-month scale curves](docs/assets/scale_month_curves.png)
 
-**Cost accounting caveat.** "Raw usage delta" is the difference between two `get_api_usage` readings around each run. Other jobs on the same account can land inside that window, so a delta is an upper bound on that run's cost, not clean per-run accounting. New runs also store the server's pre-run quote in `estimated_cost` so measured and estimated cost sit side by side.
+On the month cohort TabPFN-4 leads LightGBM on ROC AUC at every measured size (+0.025 at 25k, +0.014 at 100k, +0.009 at 500k), and the gap narrows as LightGBM gets more data. The accuracy gap at 500k is only +0.0026, so most of TabPFN-4's edge there is in ranking (ROC AUC), not in thresholded accuracy.
+
+**Full-train context is still open.** The server quotes 2,049,087 tokens for the full 1,736,579-row context. On December 16 only 1,627,195 of the 5M daily tokens were left when the quote came back, so the run waits for the daily reset rather than being forced.
+
+**Cost accounting.** Each new TabPFN row stores the server's pre-run quote (`estimated_cost`) next to the measured usage change (`actual_cost_delta`), and the workflow logs the account's usage before and after every request in `results/usage_log.jsonl` and every quote in `results/cost_estimates.jsonl`. A usage delta is measured, but another job on the same account can land inside its window, as the 25k footnote shows.
+
+**A billing bug the quotes exposed.** The original script called `predict_proba()` and then `predict()`, which the service bills as two full predictions. The earlier month rows cost exactly twice their quotes (24,000 vs 12,000 at 25k, 71,800 vs 35,900 at 100k, 1,083,708 vs 541,854 at 500k). The script now thresholds the probabilities instead, so the new rows cost exactly their quotes and the 500k run took 27 s instead of 54 s with identical metrics. The earlier rows stay in `results/scale_benchmark.jsonl` unchanged.
 
 ## Reproduce
 
@@ -95,7 +101,9 @@ uv run python scripts/run_scale_benchmark.py \
   --test-file data/prepared/test.parquet \
   --estimate-only
 
-# 2. the run itself; any TabPFN run quoted above the cap is skipped, not started
+# 2. the run itself; any TabPFN run quoted above the cap is skipped, not started.
+#    The same steps run in GitHub Actions (.github/workflows/tabpfn-run.yml) when
+#    .github/run-request.json changes, using the TABPFN_TOKEN repository secret.
 uv run python scripts/run_scale_benchmark.py \
   --rows 25000 100000 500000 2000000 \
   --train-file data/prepared/train.parquet \
