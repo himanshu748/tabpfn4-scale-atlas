@@ -1,0 +1,6 @@
+{
+  "id": "2026-12-16-month-estimate",
+  "mode": "estimate",
+  "rows": "25000 100000 500000 2000000",
+  "max_estimated_tokens": 0
+}
