@@ -110,7 +110,9 @@ def run_tabpfn(
     fit_seconds = time.perf_counter() - started
     started = time.perf_counter()
     proba = model.predict_proba(X_test)[:, 1]
-    pred = model.predict(X_test)
+    # One hosted call only. A separate model.predict() is billed as a second full
+    # prediction (earlier rows show a usage delta of exactly 2x the quote).
+    pred = (proba >= 0.5).astype(int)
     predict_seconds = time.perf_counter() - started
     after = usage_now()
     return {
