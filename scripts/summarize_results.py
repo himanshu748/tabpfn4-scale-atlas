@@ -35,23 +35,51 @@ def main() -> None:
     cols = ["model", "train_rows", "accuracy", "balanced_accuracy", "roc_auc", "total_seconds", "actual_cost_delta"]
     print(df[cols].sort_values(["model", "train_rows"]).to_string(index=False))
 
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+    has_quotes = "estimated_cost" in df.columns and df["estimated_cost"].notna().any()
+    fig, axes = plt.subplots(1, 3 if has_quotes else 2, figsize=(16 if has_quotes else 11, 4.2))
     for model, part in df.groupby("model"):
         part = part.sort_values("train_rows")
-        axes[0].plot(part["train_rows"], part["roc_auc"], marker="o", label=model)
-        axes[1].plot(part["train_rows"], part["total_seconds"], marker="o", label=model)
-    axes[0].set_xscale("log")
-    axes[1].set_xscale("log")
+        if model != "constant":  # constant sits at ROC AUC 0.5 and would flatten the scale
+            axes[0].plot(part["train_rows"], part["roc_auc"], marker="o", label=model)
+            for _, row in part.iterrows():
+                axes[0].annotate(
+                    f"{row['roc_auc']:.4f}",
+                    (row["train_rows"], row["roc_auc"]),
+                    xytext=(0, 7 if model == "tabpfn4" else -14),
+                    textcoords="offset points",
+                    ha="center",
+                    fontsize=8,
+                )
+        if model != "constant":
+            axes[1].plot(part["train_rows"], part["total_seconds"], marker="o", label=model)
+    for ax in axes:
+        ax.set_xscale("log")
+        ax.grid(alpha=0.25)
+        ax.margins(x=0.08, y=0.12)  # room for the value labels
     axes[1].set_yscale("log")
     axes[0].set_xlabel("training rows in context")
     axes[1].set_xlabel("training rows")
-    axes[0].set_ylabel("ROC AUC")
+    axes[0].set_ylabel("ROC AUC (constant baseline = 0.5)")
     axes[1].set_ylabel("fit + predict seconds")
     axes[0].set_title("Quality vs scale")
     axes[1].set_title("Runtime vs scale")
-    axes[0].grid(alpha=0.25)
-    axes[1].grid(alpha=0.25)
     axes[0].legend()
+    if has_quotes:
+        tab = df[(df["model"] == "tabpfn4") & df["estimated_cost"].notna()].sort_values("train_rows")
+        axes[2].plot(tab["train_rows"], tab["estimated_cost"], marker="o", color="tab:orange")
+        for _, row in tab.iterrows():
+            axes[2].annotate(
+                f"{row['estimated_cost'] / 1e3:,.0f}k",
+                (row["train_rows"], row["estimated_cost"]),
+                xytext=(0, 7),
+                textcoords="offset points",
+                ha="center",
+                fontsize=8,
+            )
+        axes[2].set_yscale("log")
+        axes[2].set_xlabel("training rows in context")
+        axes[2].set_ylabel("TabPFN-4 tokens (server quote)")
+        axes[2].set_title("Token cost vs scale")
     fig.tight_layout()
     fig.savefig(args.figure, dpi=180)
     plt.close(fig)
