@@ -1,5 +1,9 @@
 # TabPFN-4 Scale Atlas
 
+[![CI](https://github.com/himanshu748/tabpfn4-scale-atlas/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu748/tabpfn4-scale-atlas/actions/workflows/ci.yml)
+
+Advent of TabPFN-4, Door 1 (Go Big with TabPFN-4).
+
 Does TabPFN-4 still help when the training context is a whole month of real data, or is a small sample enough? This repo answers that on NYC Yellow Taxi tipping with **1,736,579 training rows in a single TabPFN-4 context**, against smaller samples, a constant baseline and LightGBM trained on the same rows, with every token measured.
 
 ## Headline
