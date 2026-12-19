@@ -1,5 +1,7 @@
 # TabPFN-4 Scale Atlas
 
+**[▶ Play the 27-second demo](https://himanshu748.github.io/tabpfn-workshop/atlas/)** · [Full walkthrough on YouTube](https://youtu.be/VHnL5KlhOyY)
+
 [![CI](https://github.com/himanshu748/tabpfn4-scale-atlas/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu748/tabpfn4-scale-atlas/actions/workflows/ci.yml)
 
 Advent of TabPFN-4, Door 1 (Go Big with TabPFN-4).
