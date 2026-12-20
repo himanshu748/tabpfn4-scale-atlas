@@ -1,5 +1,7 @@
 # TabPFN-4 Scale Atlas
 
+**[Change the context budget](https://himanshu748.github.io/tabpfn-workshop/atlas/#lab)** · Interactive replay using recorded results. No API key required.
+
 **[▶ Play the 27-second demo](https://himanshu748.github.io/tabpfn-workshop/atlas/)** · [Full walkthrough on YouTube](https://youtu.be/VHnL5KlhOyY)
 
 [![CI](https://github.com/himanshu748/tabpfn4-scale-atlas/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshu748/tabpfn4-scale-atlas/actions/workflows/ci.yml)
