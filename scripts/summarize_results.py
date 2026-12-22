@@ -13,6 +13,9 @@ ASSETS = ROOT / "docs" / "assets"
 ASSETS.mkdir(parents=True, exist_ok=True)
 
 
+COLORS = {"lightgbm": "tab:blue", "tabpfn4": "tab:green", "tabpfn35": "tab:orange", "constant": "tab:gray"}
+
+
 def load(input_path: Path) -> pd.DataFrame:
     rows = []
     for line in input_path.read_text().splitlines():
@@ -40,7 +43,7 @@ def main() -> None:
     for model, part in df.groupby("model"):
         part = part.sort_values("train_rows")
         if model != "constant":  # constant sits at ROC AUC 0.5 and would flatten the scale
-            axes[0].plot(part["train_rows"], part["roc_auc"], marker="o", label=model)
+            axes[0].plot(part["train_rows"], part["roc_auc"], marker="o", label=model, color=COLORS.get(model))
             for _, row in part.iterrows():
                 axes[0].annotate(
                     f"{row['roc_auc']:.4f}",
@@ -51,7 +54,7 @@ def main() -> None:
                     fontsize=8,
                 )
         if model != "constant":
-            axes[1].plot(part["train_rows"], part["total_seconds"], marker="o", label=model)
+            axes[1].plot(part["train_rows"], part["total_seconds"], marker="o", label=model, color=COLORS.get(model))
     for ax in axes:
         ax.set_xscale("log")
         ax.grid(alpha=0.25)
@@ -69,7 +72,7 @@ def main() -> None:
             tab = df[(df["model"] == model) & df["estimated_cost"].notna()].sort_values("train_rows")
             if tab.empty:
                 continue
-            axes[2].plot(tab["train_rows"], tab["estimated_cost"], marker="o", label=model)
+            axes[2].plot(tab["train_rows"], tab["estimated_cost"], marker="o", label=model, color=COLORS[model])
             for _, row in tab.iterrows():
                 axes[2].annotate(
                     f"{row['estimated_cost'] / 1e3:,.0f}k",

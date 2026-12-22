@@ -12,15 +12,16 @@ Does TabPFN-4 still help when the training context is a whole month of real data
 
 ## Headline
 
-| | TabPFN-4, 100k rows | LightGBM, all 1,736,579 rows | TabPFN-4, all 1,736,579 rows |
-|---|---:|---:|---:|
-| ROC AUC | **0.7972** | 0.7957 | **0.8030** |
-| fit + predict | 6.0 s | 18.5 s | 100.8 s |
-| TabPFN tokens (measured) | 35,900 | 0 | 2,049,087 |
+| | TabPFN-4, 100k rows | LightGBM, all 1,736,579 rows | TabPFN-3.5, 1M rows (near its cap) | TabPFN-4, all 1,736,579 rows |
+|---|---:|---:|---:|---:|
+| ROC AUC | **0.7972** | 0.7957 | 0.8010 | **0.8030** |
+| fit + predict | 6.0 s | 18.5 s | 1,592.4 s | 100.8 s |
+| TabPFN tokens (measured) | 35,900 | 0 | 2,049,087 | 2,049,087 |
 
 - **TabPFN-4 on a 100k-row sample beats LightGBM trained on all 1.74M rows** (0.7972 vs 0.7957 ROC AUC), on the same temporally held-out test week.
 - **Full-month context is the best model measured**, +0.0073 ROC AUC over full-data LightGBM, in 101 seconds from a 4-vCPU CI runner.
 - **But the curve is flat past 500k rows.** Going from 500k to 1.74M context adds only +0.0003 ROC AUC for 3.8x the tokens and 3.7x the time. For this task, about 500k rows buys nearly all of what scale can give.
+- **TabPFN-3.5 cannot take the full month.** The server caps it at 1,100,000 training rows, so the full run was refused before upload at zero cost. At 1M rows it reached 0.8010, below TabPFN-4 at 500k (0.8027), and took 26.5 minutes against TabPFN-4's 101 seconds for the whole month at the same token cost.
 - **Measured cost equals the server quote** on every clean run, after fixing a bug that billed each prediction twice (details below).
 
 **Video:** [TabPFN-4 at 400k rows: does scale still help?](https://youtu.be/G9YtF5xTdlc) (recorded for the first-week cohort, before the full-month run)
@@ -54,6 +55,9 @@ These rows come from `results/scale_month.jsonl`, run on December 16 and 17, 202
 | 500,000 | **TabPFN-4** | **0.7580** | **0.7630** | **0.8027** | 27.03 s | 541,854 | 541,854 |
 | **1,736,579 (full train)** | LightGBM | 0.7554 | 0.7594 | 0.7957 | 18.52 s | | 0 |
 | **1,736,579 (full train)** | **TabPFN-4** | **0.7595** | **0.7646** | **0.8030** | 100.79 s | 2,049,087 | 2,049,087 |
+| 100,000 | TabPFN-3.5 | 0.7561 | 0.7610 | 0.7949 | 31.75 s | 35,900 | 35,900 |
+| 1,000,000 | TabPFN-3.5 | 0.7590 | 0.7641 | 0.8010 | 1,592.39 s | 2,049,087 | 2,049,087 |
+| 1,736,579 (full train) | TabPFN-3.5 | refused: above its 1,100,000-row training cap | | | | | 0 |
 
 † The raw usage delta stored for the 25k row is 259,200. A Thinking job in another repo started in the same minute and the service reserved its 247,200-token quote inside this window; 259,200 − 247,200 = 12,000, which matches the quote and the 1x pattern of the other two rows.
 
@@ -66,6 +70,17 @@ What the month curve says:
 3. **TabPFN-4 saturates around 500k rows here.** ROC AUC goes 0.7904 → 0.7972 → 0.8027 → 0.8030. The last step costs 1,507,233 more tokens and 74 more seconds for +0.0003.
 4. **Most of the edge is ranking, not thresholded accuracy.** At full context the accuracy gap is +0.0041 and the ROC AUC gap is +0.0073.
 5. **Hosted full-month inference is practical.** The full run took 3.1 s to upload/fit and 97.7 s to predict 20,000 rows, from a CI runner with no GPU.
+
+### TabPFN-3.5 on the same split
+
+Added on December 22, with the same seed, the same sampled training rows and the same 20,000 test trips, through `model_path="v3.5_default"` from the same 4-vCPU runner.
+
+- **Same size, TabPFN-4 is a little better and much faster.** At 100k rows TabPFN-4 scored 0.7972 against 0.7949 in 6.0 s against 31.7 s, for the same 35,900 tokens.
+- **TabPFN-3.5's largest context loses to half of TabPFN-4's.** TabPFN-3.5 at 1M rows (0.8010) is below TabPFN-4 at 500k rows (0.8027), which cost 541,854 tokens and 27 s instead of 2,049,087 tokens and 26.5 minutes.
+- **Only TabPFN-4 can see the whole month.** The server reported a 1,100,000-row training cap for TabPFN-3.5, so the script recorded the 1,736,579-row request as `over_row_limit` instead of sending it. TabPFN-4 at full context reached 0.8030, +0.0020 over TabPFN-3.5's best, 16x faster at the same token cost.
+- **What this does not show.** The +0.0020 gap is from one split and one seed. Almost all of the speed gap is server-side predict time (1,589 s for TabPFN-3.5 at 1M rows), which can depend on how busy the service is. Treat it as one measurement, not a benchmark of the two models.
+
+The two token figures at 1M (TabPFN-3.5) and 1.74M (TabPFN-4) rows are equal because the server quoted both at 2,049,087. The rows that reach that price differ, so it looks like a pricing tier rather than a per-row rate.
 
 The full-train run was quoted at 2,049,087 tokens on December 16, when only 1,627,195 of the 5M daily tokens were left, so it waited for the 00:00 UTC daily reset instead of being forced. It ran at 01:23 UTC on December 17 and cost exactly the quote.
 
@@ -141,6 +156,15 @@ uv run python scripts/run_scale_benchmark.py \
   --test-file data/prepared/test.parquet \
   --dataset-name nyc-yellow-taxi-2024-01 \
   --max-estimated-tokens 2500000 \
+  --out results/scale_month.jsonl
+
+# 3. TabPFN-3.5 on the same split; the full month is recorded as over_row_limit at zero cost
+uv run python scripts/run_scale_benchmark.py --models tabpfn35 \
+  --rows 100000 1000000 2000000 \
+  --train-file data/prepared/train.parquet \
+  --test-file data/prepared/test.parquet \
+  --dataset-name nyc-yellow-taxi-2024-01 \
+  --max-estimated-tokens 2100000 \
   --out results/scale_month.jsonl
 
 uv run python scripts/summarize_results.py \
