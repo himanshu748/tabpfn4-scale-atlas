@@ -41,13 +41,15 @@ jobs:
             echo "REQ_ROWS=$(jq -r .rows .github/run-request.json)"
             echo "REQ_CAP=$(jq -r .max_estimated_tokens .github/run-request.json)"
             echo "REQ_UNTIL=$(jq -r '.until_done.train_rows // empty' .github/run-request.json)"
+            echo "REQ_UNTIL_MODEL=$(jq -r '.until_done.model // "tabpfn4"' .github/run-request.json)"
+            echo "REQ_MODELS=$(jq -r '.models // "constant lightgbm tabpfn4"' .github/run-request.json)"
           } >> "$GITHUB_ENV"
       - name: Decide whether there is work
         run: |
           pending=true
           if [ "${{ github.event_name }}" = "schedule" ] && [ -z "$REQ_UNTIL" ]; then pending=false; fi
           if [ -n "$REQ_UNTIL" ] && [ -f results/scale_month.jsonl ] && \
-             jq -e --argjson n "$REQ_UNTIL" 'select(.model=="tabpfn4" and .train_rows==$n)' \
+             jq -e --argjson n "$REQ_UNTIL" --arg m "$REQ_UNTIL_MODEL" 'select(.model==$m and .train_rows==$n)' \
                results/scale_month.jsonl > /dev/null; then pending=false; fi
           echo "PENDING=$pending" >> "$GITHUB_ENV"
           echo "pending=$pending"
@@ -81,7 +83,7 @@ jobs:
         run: |
           uv run python scripts/run_scale_benchmark.py --rows $REQ_ROWS \
             --train-file data/prepared/train.parquet --test-file data/prepared/test.parquet \
-            --dataset-name nyc-yellow-taxi-2024-01 \
+            --dataset-name nyc-yellow-taxi-2024-01 --models $REQ_MODELS \
             --max-estimated-tokens "$REQ_CAP" \
             --out results/scale_month.jsonl
       - name: Summarize month results

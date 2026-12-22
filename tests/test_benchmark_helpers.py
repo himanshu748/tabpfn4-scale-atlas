@@ -40,3 +40,14 @@ def test_estimate_returns_none_on_client_error(monkeypatch) -> None:
     monkeypatch.setattr(bench.tabpfn_client, "estimate_cost", boom)
     frame = pd.DataFrame({"x": [1.0, 2.0]})
     assert bench.estimate_tabpfn_cost(frame, frame) is None
+
+
+def test_over_row_limit():
+    assert bench.over_row_limit(1_736_579, 1_000_000)
+    assert not bench.over_row_limit(1_000_000, 1_000_000)
+    assert not bench.over_row_limit(5_000_000, None)
+
+
+def test_tabpfn_models_include_35():
+    assert bench.TABPFN_MODELS["tabpfn35"] == ("v3.5_default", "v3.5")
+    assert bench.TABPFN_MODELS["tabpfn4"] == ("v4_default", "v4")

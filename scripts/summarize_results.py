@@ -65,20 +65,24 @@ def main() -> None:
     axes[1].set_title("Runtime vs scale")
     axes[0].legend()
     if has_quotes:
-        tab = df[(df["model"] == "tabpfn4") & df["estimated_cost"].notna()].sort_values("train_rows")
-        axes[2].plot(tab["train_rows"], tab["estimated_cost"], marker="o", color="tab:orange")
-        for _, row in tab.iterrows():
-            axes[2].annotate(
-                f"{row['estimated_cost'] / 1e3:,.0f}k",
-                (row["train_rows"], row["estimated_cost"]),
-                xytext=(0, 7),
-                textcoords="offset points",
-                ha="center",
-                fontsize=8,
-            )
+        for model, offset in (("tabpfn4", 7), ("tabpfn35", -14)):
+            tab = df[(df["model"] == model) & df["estimated_cost"].notna()].sort_values("train_rows")
+            if tab.empty:
+                continue
+            axes[2].plot(tab["train_rows"], tab["estimated_cost"], marker="o", label=model)
+            for _, row in tab.iterrows():
+                axes[2].annotate(
+                    f"{row['estimated_cost'] / 1e3:,.0f}k",
+                    (row["train_rows"], row["estimated_cost"]),
+                    xytext=(0, offset),
+                    textcoords="offset points",
+                    ha="center",
+                    fontsize=8,
+                )
+        axes[2].legend()
         axes[2].set_yscale("log")
         axes[2].set_xlabel("training rows in context")
-        axes[2].set_ylabel("TabPFN-4 tokens (server quote)")
+        axes[2].set_ylabel("TabPFN tokens (server quote)")
         axes[2].set_title("Token cost vs scale")
     fig.tight_layout()
     fig.savefig(args.figure, dpi=180)

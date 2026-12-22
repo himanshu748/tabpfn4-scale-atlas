@@ -23,6 +23,12 @@ PREPARED = ROOT / "data" / "prepared"
 RESULTS = ROOT / "results"
 RESULTS.mkdir(exist_ok=True)
 
+# Hosted TabPFN models this benchmark can call: name -> (model_path, version for quotes).
+TABPFN_MODELS = {
+    "tabpfn4": ("v4_default", "v4"),
+    "tabpfn35": ("v3.5_default", "v3.5"),
+}
+
 
 def usage_now() -> float | None:
     try:
@@ -41,15 +47,33 @@ def usage_snapshot() -> dict[str, float] | None:
     return {k: float(v) for k, v in response.items() if isinstance(v, (int, float))}
 
 
-def estimate_tabpfn_cost(X_train: pd.DataFrame, X_test: pd.DataFrame) -> float | None:
+def estimate_tabpfn_cost(
+    X_train: pd.DataFrame, X_test: pd.DataFrame, model_version: str = "v4"
+) -> float | None:
     """Server-side quote for one fit+predict. Sends only shapes, consumes no quota."""
     try:
         response = tabpfn_client.estimate_cost(
-            X_train, X_test, model_version="v4", operation="predict"
+            X_train, X_test, model_version=model_version, operation="predict"
         )
         return float(response.estimated_cost)
     except Exception:  # noqa: BLE001
         return None
+
+
+def train_row_limit(model_path: str) -> int | None:
+    """The server's training-row cap for a model, or None when it cannot be read."""
+    try:
+        from tabpfn_client.estimator import _limit_for_model_path
+
+        limit = _limit_for_model_path(model_path)
+        return None if limit is None else int(limit.train_set_max_rows)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def over_row_limit(rows: int, limit: int | None) -> bool:
+    """True when a training set is larger than the model accepts (unknown limit: no)."""
+    return limit is not None and rows > limit
 
 
 def over_budget(estimated: float | None, cap: float | None) -> bool:
@@ -102,9 +126,10 @@ def run_tabpfn(
     y_test: pd.Series,
     seed: int,
     estimated_cost: float | None = None,
+    model_path: str = "v4_default",
 ) -> dict[str, Any]:
     before = usage_now()
-    model = TabPFNClassifier(model_path="v4_default", random_state=seed)
+    model = TabPFNClassifier(model_path=model_path, random_state=seed)
     started = time.perf_counter()
     model.fit(X_train, y_train)
     fit_seconds = time.perf_counter() - started
@@ -181,7 +206,7 @@ def main() -> None:
     y_test = test["high_tip"]
     print(f"train rows available={len(train):,}; test rows={len(test):,}")
 
-    if "tabpfn4" in args.models or args.estimate_only:
+    if any(m in TABPFN_MODELS for m in args.models) or args.estimate_only:
         if not os.environ.get("TABPFN_TOKEN"):
             raise SystemExit("TABPFN_TOKEN is required for tabpfn4 and --estimate-only")
         tabpfn_client.set_access_token(os.environ["TABPFN_TOKEN"])
@@ -230,13 +255,32 @@ def main() -> None:
                         }
                     elif model_name == "lightgbm":
                         result = run_lightgbm(X_train, y_train, X_test, y_test, args.seed)
-                    elif model_name == "tabpfn4":
-                        quote = estimate_tabpfn_cost(X_train, X_test)
-                        print(f"usage={usage_snapshot()} quote={quote}", flush=True)
-                        if over_budget(quote, args.max_estimated_tokens):
-                            print(f"skip tabpfn4 rows={rows:,}: quote {quote} over cap", flush=True)
+                    elif model_name in TABPFN_MODELS:
+                        model_path, version = TABPFN_MODELS[model_name]
+                        limit = train_row_limit(model_path)
+                        if over_row_limit(rows, limit):
+                            # Recorded, not skipped: the refusal is part of the scale story.
+                            row = {
+                                "model": model_name,
+                                "train_rows": rows,
+                                "seed": args.seed,
+                                "status": "over_row_limit",
+                                "train_row_limit": limit,
+                                "actual_cost_delta": 0.0,
+                            }
+                            fh.write(json.dumps(row) + "\n")
+                            fh.flush()
+                            print(json.dumps(row), flush=True)
                             continue
-                        result = run_tabpfn(X_train, y_train, X_test, y_test, args.seed, quote)
+                        quote = estimate_tabpfn_cost(X_train, X_test, version)
+                        print(f"usage={usage_snapshot()} quote={quote} row_limit={limit}", flush=True)
+                        if over_budget(quote, args.max_estimated_tokens):
+                            print(f"skip {model_name} rows={rows:,}: quote {quote} over cap", flush=True)
+                            continue
+                        result = run_tabpfn(
+                            X_train, y_train, X_test, y_test, args.seed, quote, model_path
+                        )
+                        result["train_row_limit"] = limit
                     else:
                         raise ValueError(f"unknown model {model_name}")
                     row = {
